@@ -1,17 +1,17 @@
 {
   "expo": {
-    "name": "Aria Music",
-    "slug": "aria-music",
+    "name": "Fourlist",
+    "slug": "fourlist",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "aria-music",
+    "scheme": "fourlist",
     "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
-        "NSAppleMusicUsageDescription": "Aria Music needs access to your music library to show and play songs on your device.",
-        "NSPhotoLibraryUsageDescription": "Aria Music needs photo access so you can choose a background image for the theme."
+        "NSAppleMusicUsageDescription": "Fourlist needs access to your music library to show and play songs on your device.",
+        "NSPhotoLibraryUsageDescription": "Fourlist needs photo access so you can choose a background image for the theme."
       }
     },
     "android": {
@@ -47,8 +47,8 @@
       [
         "expo-media-library",
         {
-          "photosPermission": "Allow Aria Music to access photos for the theme background.",
-          "savePhotosPermission": "Allow Aria Music to save photos.",
+          "photosPermission": "Allow Fourlist to access photos for the theme background.",
+          "savePhotosPermission": "Allow Fourlist to save photos.",
           "isAccessMediaLocationEnabled": false
         }
       ],

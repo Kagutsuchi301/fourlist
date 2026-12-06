@@ -50,7 +50,7 @@ export const translations = {
       blur: 'Blur background',
       blurOn: 'Blur on',
       blurOff: 'Blur off',
-      about: 'Aria Music',
+      about: 'Fourlist',
       aboutBody: 'A minimal music player. Build and run on a device with the required permissions for full media access and playback features.',
     },
     player: {
@@ -140,7 +140,7 @@ export const translations = {
       blur: 'Blur latar',
       blurOn: 'Blur aktif',
       blurOff: 'Blur nonaktif',
-      about: 'Aria Music',
+      about: 'Fourlist',
       aboutBody: 'Pemutar musik minimal. Build dan jalankan di perangkat dengan izin yang diperlukan untuk akses media dan pemutaran penuh.',
     },
     player: {

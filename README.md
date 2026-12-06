@@ -1,4 +1,4 @@
-# Aria Music
+# Fourlist
 
 A minimal, elegant cross-platform music player built with Expo (React Native) and TypeScript. Designed for Android and iOS.
 
