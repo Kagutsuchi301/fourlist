@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
-import { Audio, AVPlaybackStatus } from 'expo-av';
+import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
+import type { AudioPlayer, AudioStatus } from 'expo-audio';
 import type { Track, RepeatMode } from '@/types';
 import { recordPlay } from '@/lib/stats';
 import { loadPlayerState, savePlayerState } from '@/lib/storage';
@@ -41,7 +42,7 @@ function makeShuffledQueue(queue: Track[], current: Track | null): Track[] {
 }
 
 export function PlayerProvider({ children }: { children: React.ReactNode }) {
-  const soundRef = useRef<Audio.Sound | null>(null);
+  const playerRef = useRef<AudioPlayer | null>(null);
   const [currentTrack, setCurrentTrack] = useState<Track | null>(null);
   const [baseQueue, setBaseQueue] = useState<Track[]>([]);
   const [playbackQueue, setPlaybackQueue] = useState<Track[]>([]);
@@ -59,6 +60,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const repeatRef = useRef<RepeatMode>('off');
   const shuffleRef = useRef(false);
   const positionRef = useRef(0);
+  const pendingSeekMillisRef = useRef<number | null>(null);
+  const finishedHandledRef = useRef(false);
 
   useEffect(() => { baseQueueRef.current = baseQueue; }, [baseQueue]);
   useEffect(() => { playbackQueueRef.current = playbackQueue; }, [playbackQueue]);
@@ -78,47 +81,62 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     await savePlayerState(state);
   }, []);
 
-  useEffect(() => {
-    Audio.setAudioModeAsync({
-      playsInSilentModeIOS: true,
-      staysActiveInBackground: false,
-      shouldDuckAndroid: true,
-    }).catch(() => {});
-    return () => {
-      if (soundRef.current) {
-        soundRef.current.unloadAsync().catch(() => {});
-      }
-    };
+  const unloadCurrent = useCallback(() => {
+    const player = playerRef.current;
+    playerRef.current = null;
+    pendingSeekMillisRef.current = null;
+    if (player) {
+      try {
+        player.pause();
+      } catch {}
+      try {
+        player.remove();
+      } catch {}
+    }
   }, []);
 
-  const unloadCurrent = async () => {
-    if (soundRef.current) {
-      try {
-        soundRef.current.setOnPlaybackStatusUpdate(null);
-        await soundRef.current.unloadAsync();
-      } catch {}
-      soundRef.current = null;
-    }
-  };
+  useEffect(() => {
+    void setAudioModeAsync({
+      playsInSilentMode: true,
+      shouldPlayInBackground: false,
+      interruptionMode: 'duckOthers',
+    }).catch(() => {});
+    return () => {
+      unloadCurrent();
+    };
+  }, [unloadCurrent]);
 
-  const onStatusUpdate = useCallback((status: AVPlaybackStatus) => {
-    if (!status.isLoaded) {
-      if ('error' in status && status.error) {
-        setIsPlaying(false);
-      }
+  const onStatusUpdate = useCallback((status: AudioStatus) => {
+    if (status.error) {
+      setIsPlaying(false);
       return;
     }
-    setPositionMillis(status.positionMillis ?? 0);
+    if (!status.isLoaded) {
+      return;
+    }
+
+    if (!status.didJustFinish) {
+      finishedHandledRef.current = false;
+    }
+
+    const posMs = Math.round(status.currentTime * 1000);
+    setPositionMillis(posMs);
+
     const fallbackDur = currentRef.current?.duration ? currentRef.current.duration * 1000 : 0;
-    setDurationMillis(status.durationMillis ?? fallbackDur);
-    setIsPlaying(status.isPlaying);
+    const durMs = status.duration > 0 ? Math.round(status.duration * 1000) : fallbackDur;
+    setDurationMillis(durMs);
+    setIsPlaying(status.playing);
+
+    if (pendingSeekMillisRef.current != null) {
+      const target = pendingSeekMillisRef.current;
+      pendingSeekMillisRef.current = null;
+      void playerRef.current?.seekTo(target / 1000).catch(() => {});
+    }
 
     const track = currentRef.current;
     if (track) {
-      const dur = status.durationMillis ?? (track.duration ? track.duration * 1000 : 0);
-      const pos = status.positionMillis ?? 0;
-      const threshold = Math.min(30000, dur * 0.5);
-      if (dur > 0 && pos >= threshold && recordedRef.current !== track.id + ':' + track.uri) {
+      const threshold = Math.min(30000, durMs * 0.5);
+      if (durMs > 0 && posMs >= threshold && recordedRef.current !== track.id + ':' + track.uri) {
         recordedRef.current = track.id + ':' + track.uri;
         void recordPlay({
           trackId: track.id,
@@ -129,7 +147,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
-    if (status.didJustFinish && !status.isLooping) {
+    if (status.didJustFinish && !status.loop) {
+      if (finishedHandledRef.current) return;
+      finishedHandledRef.current = true;
       const q = playbackQueueRef.current;
       const cur = currentRef.current;
       if (!cur || q.length === 0) {
@@ -137,7 +157,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       if (repeatRef.current === 'one') {
-        soundRef.current?.replayAsync().catch(() => {});
+        const player = playerRef.current;
+        if (player) {
+          void player.seekTo(0).then(() => player.play()).catch(() => {});
+        }
         return;
       }
       const idx = q.findIndex((t) => t.id === cur.id && t.uri === cur.uri);
@@ -161,8 +184,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const autoPlay = options?.autoPlay ?? true;
     const startPositionMillis = options?.startPositionMillis ?? 0;
     try {
-      await unloadCurrent();
+      unloadCurrent();
       recordedRef.current = null;
+      finishedHandledRef.current = false;
+      pendingSeekMillisRef.current = startPositionMillis > 0 ? startPositionMillis : null;
 
       const nextBase = newBaseQueue.length ? newBaseQueue : [track];
       setBaseQueue(nextBase);
@@ -182,16 +207,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setPositionMillis(startPositionMillis);
       setDurationMillis(track.duration ? track.duration * 1000 : 0);
 
-      const { sound } = await Audio.Sound.createAsync(
-        { uri: track.uri },
-        {
-          shouldPlay: autoPlay,
-          positionMillis: startPositionMillis,
-          progressUpdateIntervalMillis: 400,
-        },
-        onStatusUpdate
-      );
-      soundRef.current = sound;
+      const player = createAudioPlayer({ uri: track.uri }, { updateInterval: 400 });
+      player.loop = false;
+      player.addListener('playbackStatusUpdate', onStatusUpdate);
+      playerRef.current = player;
+      if (autoPlay) {
+        player.play();
+      }
       await persistState();
     } catch {
       setIsPlaying(false);
@@ -238,23 +260,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, [persistState]);
 
   const togglePlayPause = useCallback(async () => {
-    const sound = soundRef.current;
-    if (!sound) return;
-    const status = await sound.getStatusAsync();
-    if (!status.isLoaded) return;
-    if (status.isPlaying) {
-      await sound.pauseAsync();
+    const player = playerRef.current;
+    if (!player || !player.isLoaded) return;
+    if (player.playing) {
+      player.pause();
       await persistState();
     } else {
-      await sound.playAsync();
+      player.play();
     }
   }, [persistState]);
 
   const seekTo = useCallback(async (millis: number) => {
-    const sound = soundRef.current;
-    if (!sound) return;
+    const player = playerRef.current;
+    if (!player) return;
     try {
-      await sound.setPositionAsync(millis);
+      await player.seekTo(millis / 1000);
       positionRef.current = millis;
       await persistState();
     } catch {}
